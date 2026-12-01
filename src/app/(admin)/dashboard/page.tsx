@@ -8,7 +8,8 @@
 // 不适合占落地页的位置。侧边栏菜单本身不动（那是 Layout 的事）。
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { Card, Col, Row, Spin, Typography } from "antd"
+import { Button, Card, Col, Row, Spin, Typography } from "antd"
+import { ExternalLink } from "lucide-react"
 import type { EChartsCoreOption } from "echarts/core"
 import { apiJson } from "@/lib/api"
 import { useTheme } from "@/components/AntdProvider"
@@ -42,6 +43,12 @@ const ICONS: Record<string, string> = {
   bUsers: "👤", cUsers: "🧑", notes: "📝", prd: "📐", documents: "📄",
   canvas: "🎨", practice: "🧪", lowcode: "🧩", practiceImages: "🖼",
 }
+
+const PROJECT_LINKS = [
+  { name: "AI 活动工作台", description: "生成、预演和发布活动物料。", href: "http://127.0.0.1:8790/" },
+  { name: "模型网关", description: "管理模型路由、供应商和项目密钥。", href: "http://127.0.0.1:4178/" },
+  { name: "团队知识库助手", description: "导入资料并查阅带来源的问答。", href: "http://127.0.0.1:8787/" },
+]
 
 export default function DashboardPage() {
   const { mode } = useTheme()
@@ -156,6 +163,42 @@ export default function DashboardPage() {
           欢迎来到 NoteLab —— AI 试验台与管理后台，左侧菜单进入各功能模块。
         </Typography.Text>
       </Card>
+
+      <section aria-labelledby="project-links-title" className="flex flex-col gap-3">
+        <div>
+          <Typography.Title id="project-links-title" level={4} style={{ margin: 0 }}>
+            项目入口
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            先在这台电脑上启动项目，再点击打开。
+          </Typography.Text>
+        </div>
+        <Row gutter={[12, 12]}>
+          {PROJECT_LINKS.map((project) => (
+            <Col key={project.href} xs={24} md={8}>
+              <Card
+                size="small"
+                className="h-full"
+                title={project.name}
+                extra={
+                  <Button
+                    aria-label={`打开${project.name}（新标签页）`}
+                    href={project.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    size="small"
+                    icon={<ExternalLink size={14} />}
+                  >
+                    打开
+                  </Button>
+                }
+              >
+                <Typography.Text type="secondary">{project.description}</Typography.Text>
+              </Card>
+            </Col>
+          ))}
+        </Row>
+      </section>
 
       {!stats && !failed && (
         <Card styles={{ body: { padding: "56px 0", textAlign: "center" } }}>
