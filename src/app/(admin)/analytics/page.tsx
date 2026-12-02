@@ -9,10 +9,11 @@
 // ⚠️ LLM 依赖：无 —— key 全挂时本页照常出数。
 
 import { useEffect, useState } from "react"
-import { Alert, Button, Card, Col, Row, Segmented, Spin, Statistic, Table, Tabs, Tag } from "antd"
+import { Alert, Button, Card, Col, Row, Segmented, Spin, Table, Tabs, Tag } from "antd"
 import AdminPage from "@/components/admin/AdminPage"
 import { apiJson } from "@/lib/api"
 import { AnalyticsTrendChart, type TrendData } from "./trend-chart"
+import { OverviewDeck } from "./overview-deck"
 
 type RetentionRow = { day: string; cohort: number; retained: number }
 type Rate = { cohort: number; retained: number; rate: number | null } | null
@@ -87,16 +88,18 @@ export default function AnalyticsPage() {
     URL.revokeObjectURL(url)
   }
 
+  const controls = (
+    <>
+      <Segmented options={RANGES} value={query.days} onChange={(days) => setQuery({ days })} />
+      <Button onClick={exportCsv} disabled={!current?.data}>导出 CSV</Button>
+    </>
+  )
+
   return (
     <AdminPage
       title="数据看板"
       description="全站埋点（PRD-P0）· 只写 localStorage/sessionStorage，不写 Cookie、不引第三方统计脚本，因此无需 Cookie 同意横幅"
-      extra={
-        <>
-          <Segmented options={RANGES} value={query.days} onChange={(days) => setQuery({ days })} />
-          <Button onClick={exportCsv} disabled={!current?.data}>导出 CSV</Button>
-        </>
-      }
+      extra={current && !current.data ? controls : undefined}
     >
       {current && !current.data ? (
         <Alert
@@ -104,39 +107,12 @@ export default function AnalyticsPage() {
           title="读取统计数据失败"
           action={<Button size="small" onClick={() => setQuery({ ...query })}>重试</Button>}
         />
-      ) : <Spin spinning={!current}>
-        <Row gutter={[12, 12]}>
-          <Col xs={12} md={6}>
-            <Card size="small"><Statistic title="DAU（今日）" value={overview?.dau ?? 0} /></Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card size="small"><Statistic title="新用户（今日）" value={overview?.newUsers ?? 0} /></Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card size="small">
-              <Statistic title="次日留存" value={overview?.retentionD1?.rate ?? 0} suffix="%" precision={1} />
-              <div className="mt-1 text-xs text-zinc-400">
-                {overview?.retentionD1 ? `${overview.retentionD1.retained}/${overview.retentionD1.cohort} 人` : "—"}
-              </div>
-            </Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card size="small">
-              <Statistic title="7 日留存" value={overview?.retentionD7?.rate ?? 0} suffix="%" precision={1} />
-              <div className="mt-1 text-xs text-zinc-400">
-                {overview?.retentionD7 ? `${overview.retentionD7.retained}/${overview.retentionD7.cohort} 人` : "—"}
-              </div>
-            </Card>
-          </Col>
-        </Row>
-
-        <Card size="small" className="mt-3" title="趋势">
+      ) : <>
+        <OverviewDeck overview={overview} controls={controls} loading={!current}>
           <AnalyticsTrendChart data={overview} />
-          <div className="mt-2 text-xs text-zinc-400">
-            WAU {overview?.wau ?? 0} · MAU {overview?.mau ?? 0} · 区间事件总量 {overview?.events ?? 0}
-          </div>
-        </Card>
+        </OverviewDeck>
 
+        <Spin spinning={!current}>
         <Card size="small" className="mt-3">
           <Tabs
             items={[
@@ -223,7 +199,8 @@ export default function AnalyticsPage() {
             ]}
           />
         </Card>
-      </Spin>}
+        </Spin>
+      </>}
     </AdminPage>
   )
 }

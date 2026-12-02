@@ -1,0 +1,93 @@
+.deck {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(0.85rem, 2.3vw, 1.7rem);
+  color: #edf8ff;
+  border: 1px solid #254763;
+  border-radius: 1.2rem;
+  background:
+    radial-gradient(ellipse at 7% -30%, #1d4d71 0%, transparent 62%),
+    radial-gradient(ellipse at 98% 18%, #2a2246 0%, transparent 50%),
+    #0a1423;
+  box-shadow: 0 18px 45px #010d2033, inset 0 1px 0 #93dcff3b;
+}
+
+.deck:fullscreen {
+  align-content: start;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  padding: clamp(1rem, 3vw, 3rem);
+}
+
+.header, .controls, .trendHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.header h2, .trendHead h3 { margin: 0; font-weight: 720; }
+.header h2 { font-size: clamp(1.25rem, 2.4vw, 1.9rem); letter-spacing: -0.035em; }
+.controls { justify-content: flex-start; }
+.body { display: grid; gap: 0.85rem; }
+
+.overview { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0.85rem; }
+.activity, .retention, .trend { border: 1px solid #83b7eb30; border-radius: 1rem; min-width: 0; }
+
+.activity {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 1.1rem 1.35rem;
+  background: linear-gradient(115deg, #10283c, #102139 70%, #122643);
+}
+
+.orbit {
+  position: absolute;
+  z-index: -1;
+  width: min(58%, 280px);
+  aspect-ratio: 1;
+  top: -21%;
+  right: -2%;
+  border-radius: 50%;
+  opacity: 0.85;
+  background:
+    repeating-radial-gradient(circle, transparent 0 12%, #71d9ff40 12.35% 12.75%, transparent 13.1% 16.6%),
+    conic-gradient(from 45deg, #1a365b00, #35dbff37 24%, #1a365b00 37% 100%);
+  mask-image: radial-gradient(circle, black 14%, #000a 54%, transparent 73%);
+}
+
+.caption, .trendHead span, .counts dt { color: #a5c3db; font-size: 0.81rem; }
+.dau {
+  display: block;
+  margin: 0.12em 0 0.24em;
+  color: #a2f1ff;
+  font-size: clamp(2.7rem, 6vw, 4.85rem);
+  line-height: 1;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.065em;
+  text-shadow: 0 0 28px #2bccf66b;
+  overflow-wrap: anywhere;
+}
+.dau small, .dialValue small { margin-left: 0.3em; font-size: 0.35em; letter-spacing: 0; }
+.counts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
+.counts div { border-top: 1px solid #5e87a64f; padding-top: 0.42rem; }
+.counts dd { margin: 0; font-size: clamp(1rem, 2.1vw, 1.55rem); font-variant-numeric: tabular-nums; font-weight: 680; overflow-wrap: anywhere; }
+
+.retention { display: grid; align-content: center; grid-template-columns: repeat(2, minmax(0, 1fr)); background: #121b32b5; padding: 0.55rem; }
+.dial { position: relative; min-width: 0; text-align: center; }
+.dial + .dial { border-left: 1px solid #7296c72b; }
+.dialValue { position: absolute; inset: 56px 0 auto; display: grid; gap: 0.2rem; pointer-events: none; }
+.dialValue strong { font-size: clamp(1rem, 2.4vw, 2rem); line-height: 1; font-variant-numeric: tabular-nums; }
+.dialValue span, .dialCount { color: #b1c9e1; font-size: 0.72rem; }
+.dialCount { display: block; margin-top: -0.4rem; }
+.trend { padding: 0.9rem clamp(0.65rem, 1.7vw, 1.25rem) 0.35rem; background: #091527d9; }
+.trendHead { margin-bottom: 0.6rem; }
+.trendHead strong { color: #71e8fc; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 850px) {
+  .overview { grid-template-columns: minmax(0, 1fr); }
+}
