@@ -86,7 +86,13 @@ export function AnalyticsTrendChart({ data }: { data: TrendData | null }) {
     <>
       <Checkbox.Group<Metric> aria-label="趋势指标" options={metricOptions} value={selected} onChange={setSelected} />
       <div className="mt-2" role="img" aria-label="区间内每日运营指标趋势">
-        <Chart option={option} empty={empty} emptyText={selected.length ? "区间内暂无数据" : "请选择趋势指标"} />
+        {/* 空态使用独立容器，旧图表销毁时只会清理自己挂载的 DOM。 */}
+        <Chart
+          key={empty ? "empty" : "trend"}
+          option={option}
+          empty={empty}
+          emptyText={selected.length ? "区间内暂无数据" : "请选择趋势指标"}
+        />
       </div>
     </>
   )
