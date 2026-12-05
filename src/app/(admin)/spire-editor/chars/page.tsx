@@ -14,12 +14,12 @@ import { actBtns, emptyHint, PageHead } from "../_shared/ui"
 import { CATEGORY_LABEL } from "@/components/SpireCardView"
 import {
   blankChar, sanitizeCharacter,
-  CARDS, PASSIVE_KINDS, PASSIVE_KIND_LABEL, SKILL_KINDS, SKILL_KIND_LABEL,
+  PASSIVE_KINDS, PASSIVE_KIND_LABEL, SKILL_KINDS, SKILL_KIND_LABEL,
   type CharacterDef, type PassiveKind, type SkillKind,
 } from "../_shared/model"
 
 export default function SpireCharsPage() {
-  const { chars, setChars, skills, busy, save, dirty } = useSpire()
+  const { chars, setChars, skills, cardPool, busy, save, dirty } = useSpire()
   const [q, setQ] = useState("")
   const [draft, setDraft] = useState<CharacterDef | null>(null)
 
@@ -29,7 +29,7 @@ export default function SpireCharsPage() {
 
   const upsert = () => {
     if (!draft) return
-    const clean = sanitizeCharacter(draft, CARDS)
+    const clean = sanitizeCharacter(draft, cardPool)
     if (!clean) { toast.warning("角色不合法：需要名称"); return }
     setChars((l) => {
       const i = l.findIndex((c) => c.id === clean.id)
@@ -136,7 +136,7 @@ export default function SpireCharsPage() {
                 {draft.skill.kind === "generate-card" && (
                   <Select size="small" className="col-span-2" value={draft.skill.cardId || ""} placeholder="选择要生成的卡…"
                     onChange={(v) => setDraft({ ...draft, skill: { ...draft.skill, cardId: v } })}
-                    options={CARDS.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}` }))} />
+                    options={cardPool.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}` }))} />
                 )}
                 <Input size="small" className="col-span-2" placeholder="展示给玩家的描述" value={draft.skill.desc}
                   onChange={(e) => setDraft({ ...draft, skill: { ...draft.skill, desc: e.target.value } })} />
@@ -146,7 +146,7 @@ export default function SpireCharsPage() {
             <Form.Item label={`初始卡组（${draft.startDeck.length} 张，至少 5 张）`}>
               <div className="flex flex-wrap gap-1">
                 {draft.startDeck.map((id, i) => {
-                  const d = CARDS.find((c) => c.id === id)
+                  const d = cardPool.find((c) => c.id === id)
                   return (
                     <Tag key={i} closable onClose={() => setDraft({ ...draft, startDeck: draft.startDeck.filter((_, j) => j !== i) })}>
                       {d?.icon || "🎴"} {d?.name || id}
@@ -156,7 +156,7 @@ export default function SpireCharsPage() {
               </div>
               <Select size="small" className="w-full mt-1.5" value="" placeholder="＋ 添加一张卡到初始卡组…"
                 onChange={(v) => setDraft({ ...draft, startDeck: [...draft.startDeck, v] })}
-                options={CARDS.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}（${CATEGORY_LABEL[c.category]}）` }))} />
+                options={cardPool.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}（${CATEGORY_LABEL[c.category]}）` }))} />
             </Form.Item>
           </Form>
         </Modal>

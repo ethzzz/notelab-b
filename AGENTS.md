@@ -90,7 +90,7 @@ users.role → perm_role_routes（该组持有的 page:* / api:* 权限码）
 - `_shared/store.tsx` 的**脏标记用「整份文档指纹比对」**（`fingerprint()` 排序后 JSON 序列化），
   不是让每个 setter 手动置位：新增切片时不需要记得改标记逻辑，漏置位不会发生。
   ⚠️ 因此**前后端的净化口径必须一致**（空值一律丢弃，不存空串），否则保存往返一次指纹就变，永远显示「有未保存改动」。
-- `saveQuiet()`（不刷本地引擎预览）给素材/地图页用；`publish()` 先 `commit()` 再发布，保证"发布的是服务端已落库的内容"。
+- `saveQuiet()` 给素材和地图页使用，返回保存结果。`publish()` 先 `commit()` 再发布，保证 C 端读取已保存的内容。
 - 子页可以假定切片已可用 —— 加载门在 `layout.tsx` 的 `Shell` 里，`!loaded` 时子页**根本不挂载**。
 
 ### 怎么加一类新的素材槽位（"配置类型之后再做拓展"的落点）
@@ -110,8 +110,7 @@ users.role → perm_role_routes（该组持有的 page:* / api:* 权限码）
 `src/lib/spire-mapgen.ts` 是 **C 端 `generateMap` 的移植版**（纯函数 + `mulberry32` 带种子可复现），
 产物直接存节点表 `{act, layers, nodes:[{id,row,col,type,next}]}`，C 端不读参数、不读 `map-gen.config.json`。
 
-- ⚠️ **不要用本仓 `src/lib/spire-engine.ts` 的 `generateMap`** —— 那份是 C 端引擎的**陈旧副本**
-  （`MAP_ROWS=7`、无参老版本），只为卡/角色净化与卡面渲染而留。
+- `src/lib/spire-engine.ts` 提供工坊卡牌和角色的数据类型、卡池合并、卡面文案和净化逻辑。地图生成规则在 `src/lib/spire-mapgen.ts`。
 - 生成后**必过一遍硬约束自校验**（`generateVerified`）：不交叉 / 无死路 / 全覆盖 / 唯一 BOSS / 开局安全层 /
   商店营地不相邻 / BOSS 前一层补给。有 violation 就**拒绝保存** —— 概率性生成器"看着像对的"说明不了任何事。
 - 校验逻辑与 C 端的加载校验**分工不同**：B 端管"生成得对不对"（语义），C 端管"读进来的能不能建图"（结构 + `next` 交叉引用）。

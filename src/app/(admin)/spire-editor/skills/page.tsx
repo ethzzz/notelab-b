@@ -11,12 +11,12 @@ import { useSpire } from "../_shared/store"
 import { actBtns, emptyHint, PageHead } from "../_shared/ui"
 import {
   blankSkill, cleanSkill, kindLabel,
-  CARDS, SKILL_KINDS, SKILL_KIND_LABEL, PASSIVE_KINDS, PASSIVE_KIND_LABEL,
+  SKILL_KINDS, SKILL_KIND_LABEL, PASSIVE_KINDS, PASSIVE_KIND_LABEL,
   type SkillTpl,
 } from "../_shared/model"
 
 export default function SpireSkillsPage() {
-  const { skills, setSkills, busy, save, dirty } = useSpire()
+  const { skills, setSkills, cardPool, busy, save, dirty } = useSpire()
   const [q, setQ] = useState("")
   const [fStype, setFStype] = useState("all")
   const [draft, setDraft] = useState<SkillTpl | null>(null)
@@ -111,7 +111,7 @@ export default function SpireSkillsPage() {
             {draft.stype === "active" && draft.kind === "generate-card" && (
               <Form.Item label="生成的卡片">
                 <Select value={draft.cardId || ""} placeholder="选择要生成的卡…" onChange={(v) => setDraft({ ...draft, cardId: v })}
-                  options={CARDS.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}` }))} />
+                  options={cardPool.map((c) => ({ value: c.id, label: `${c.icon} ${c.name}` }))} />
               </Form.Item>
             )}
             <Form.Item label="描述" extra="展示给玩家的技能说明">

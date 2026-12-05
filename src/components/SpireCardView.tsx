@@ -1,6 +1,6 @@
 "use client"
 
-// 尖塔风卡牌视图：游戏页 / 工坊编辑器 / 奖励商店共用
+// 尖塔工坊卡面视图
 import { cardDesc, type CardDef, type CardCategory } from "@/lib/spire-engine"
 
 export const RARITY_NAME = ["普通", "稀有", "史诗"]

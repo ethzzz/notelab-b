@@ -16,7 +16,7 @@ import {
   type SpireAssetMap, type SpireAssetPool, type SpireMapDoc, type SpireBaseChar, type SpireBaseEnemy,
 } from "@/lib/spire-content"
 import {
-  CARDS, applyCustomContent, sanitizeCard, sanitizeCharacter,
+  cardPoolOf, sanitizeCard, sanitizeCharacter,
   type CardDef, type CharacterDef,
 } from "@/lib/spire-engine"
 import { cleanSkill, sanitizeEnemy, sanitizeBalance, sanitizeMapRules, blankMapRules, type SkillTpl, type EnemyDef, type SpireBalance, type SpireMapRules } from "./model"
@@ -71,6 +71,8 @@ interface SpireStore extends Doc {
   groups: CGroup[]
   /** 全量可选角色池 = 工坊自定义 + 内置（去重） */
   charPool: PoolChar[]
+  /** 内置卡与当前工坊卡牌，供角色与技能引用。 */
+  cardPool: CardDef[]
 
   setCards: (v: CardDef[] | ((l: CardDef[]) => CardDef[])) => void
   setChars: (v: CharacterDef[] | ((l: CharacterDef[]) => CharacterDef[])) => void
@@ -85,9 +87,9 @@ interface SpireStore extends Doc {
 
   /** 撤销全部未保存改动，回到上次「加载/保存成功」时的状态 */
   revert: () => void
-  /** 保存并应用（本地引擎立即生效，供卡面/角色预览） */
+  /** 保存并提示应用结果。 */
   save: () => Promise<void>
-  /** 仅保存（不刷本地引擎预览），供素材/地图页用；返回是否成功 */
+  /** 保存并返回是否成功，供素材和地图页使用。 */
   saveQuiet: () => Promise<boolean>
   publish: () => Promise<void>
   unpublish: () => Promise<void>
@@ -153,7 +155,8 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
     loadSpireContent().then((c) => {
       if (!alive) return
       const sc = c.cards.map(sanitizeCard).filter(Boolean) as CardDef[]
-      const sh = c.characters.map((r) => sanitizeCharacter(r, CARDS)).filter(Boolean) as CharacterDef[]
+      const pool = cardPoolOf(sc)
+      const sh = c.characters.map((r) => sanitizeCharacter(r, pool)).filter(Boolean) as CharacterDef[]
       const sk = c.skills.map(cleanSkill).filter(Boolean) as SkillTpl[]
       const en = (c.enemies || []).map(sanitizeEnemy).filter(Boolean) as EnemyDef[]
       const bal = sanitizeBalance(c.balance)
@@ -171,8 +174,6 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
       setBaseEnemies(c.baseEnemies || [])
       setBaseBalance(sanitizeBalance(c.baseBalance))
       setBaseMapRules(sanitizeMapRules(c.baseMapRules))
-      // 把自定义内容注册进本地引擎，卡面/角色预览才和游戏内一致
-      applyCustomContent(sc, sh, en, bal)
       freezeBaseline(doc)
       setLoaded(true)
     })
@@ -187,7 +188,7 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
   )
 
   /** 整包提交（一定是全量，绝不只提交当前页那一片） */
-  const commit = useCallback(async (silent: boolean): Promise<boolean> => {
+  const commit = useCallback(async (): Promise<boolean> => {
     const d = docRef.current
     try {
       await saveSpireContent({
@@ -199,7 +200,6 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
       toast.error(`保存失败：${e?.message || e}`)
       return false
     }
-    if (!silent) applyCustomContent(d.cards, d.chars, d.enemies, d.balance)
     freezeBaseline(d)
     return true
   }, [freezeBaseline])
@@ -215,20 +215,18 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
     setCards(b.cards); setChars(b.chars); setSkills(b.skills); setEnemies(b.enemies)
     setCharAccess(b.charAccess); setAssets(b.assets); setAssetPool(b.assetPool); setMaps(b.maps)
     setBalance(b.balance); setMapRules(b.mapRules)
-    // 本地引擎预览也要跟着回退，否则"撤销了但卡面预览还显示新改的"
-    applyCustomContent(b.cards, b.chars, b.enemies, b.balance)
     toast.success("已撤销未保存的改动")
   }, [])
 
   const save = useCallback(async () => {
     setBusy(true)
-    if (await commit(false)) toast.success("已保存并应用到游戏")
+    if (await commit()) toast.success("已保存并应用到游戏")
     setBusy(false)
   }, [commit])
 
   const saveQuiet = useCallback(async () => {
     setBusy(true)
-    const ok = await commit(true)
+    const ok = await commit()
     if (ok) toast.success("已保存")
     setBusy(false)
     return ok
@@ -239,7 +237,7 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
     setPubBusy(true)
     try {
       // 发布的是**服务端已落库**的内容，所以先确保本地改动已提交，否则会发布旧版
-      if (!(await commit(true))) { setPubBusy(false); return }
+      if (!(await commit())) { setPubBusy(false); return }
       await postJson("/api/spire-content/publish", {})
       setPublished(true)
       toast.success("已发布到 C 端（爬塔自定义内容即时生效）")
@@ -263,10 +261,11 @@ export function SpireStoreProvider({ children }: { children: React.ReactNode }) 
   }, [])
 
   const charPool = useMemo(() => allCharPool(baseChars, chars), [baseChars, chars])
+  const cardPool = useMemo(() => cardPoolOf(cards), [cards])
 
   const store: SpireStore = {
     cards, chars, skills, enemies, charAccess, assets, assetPool, maps, balance, mapRules,
-    loaded, busy, pubBusy, published, dirty, baseChars, baseEnemies, baseBalance, baseMapRules, groups, charPool,
+    loaded, busy, pubBusy, published, dirty, baseChars, baseEnemies, baseBalance, baseMapRules, groups, charPool, cardPool,
     setCards, setChars, setSkills, setEnemies, setCharAccess, setAssets, setAssetPool, setMaps, setBalance, setMapRules,
     revert, save, saveQuiet, publish, unpublish,
   }

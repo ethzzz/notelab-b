@@ -1,11 +1,8 @@
 // 爬塔工坊 · 共享数据模型
 // 从原单体 page.tsx 抽出的类型 / 草稿工厂 / 净化 / 展示标签。
-// ⚠️ 这些类型来自 B 端自己的 `@/lib/spire-engine`（该文件是 C 端引擎的**陈旧副本**：
-//    MAP_ROWS 仍是 7、generateMap 仍是无参老版本）。卡片/角色/技能的净化与卡面渲染只用
-//    其中稳定的那部分（sanitizeCard / sanitizeCharacter / cardDesc / CATEGORIES...），
-//    地图生成**不要**用它的 generateMap —— 见 `@/lib/spire-mapgen`。
+// 卡片、角色和技能共用 `@/lib/spire-engine` 的工坊数据模型。
 import {
-  CARDS, sanitizeCard, sanitizeCharacter, cardDesc,
+  sanitizeCard, sanitizeCharacter, cardDesc,
   CATEGORIES, EFFECT_TYPES, EFFECT_TYPE_LABEL, PASSIVE_KINDS, PASSIVE_KIND_LABEL,
   SKILL_KINDS, SKILL_KIND_LABEL,
   type CardDef, type CardEffect, type CharacterDef, type CardCategory,
@@ -188,7 +185,7 @@ export const catColor: Record<CardCategory, string> = {
 
 /** 列表/表单里反复用到的那几个常量与枚举，集中再导出一次，子页直接从 shared 取 */
 export {
-  CARDS, sanitizeCard, sanitizeCharacter, cardDesc,
+  sanitizeCard, sanitizeCharacter, cardDesc,
   CATEGORIES, EFFECT_TYPES, EFFECT_TYPE_LABEL, PASSIVE_KINDS, PASSIVE_KIND_LABEL,
   SKILL_KINDS, SKILL_KIND_LABEL,
 }
