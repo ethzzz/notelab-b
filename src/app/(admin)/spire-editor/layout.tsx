@@ -25,6 +25,7 @@ export const SPIRE_PAGES: { href: string; label: string; icon: string }[] = [
   { href: "/spire-editor/assets", label: "素材资源", icon: "🧩" },
   { href: "/spire-editor/map", label: "地图生成", icon: "🗺️" },
   { href: "/spire-editor/access", label: "角色授权", icon: "👥" },
+  { href: "/spire-editor/agent", label: "AI 数值工坊", icon: "🤖" },
 ]
 
 function Shell({ children }: { children: React.ReactNode }) {
