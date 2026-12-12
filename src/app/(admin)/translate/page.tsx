@@ -1,43 +1,34 @@
 "use client"
-// 翻译句子库（每日英语翻译练习 · B 端管理）：接口全走 /api/admin/translate/*（契约以 TranslateAdminController 为准）
-// 组状态机：draft 草稿 → queued 已入队（等 0 点定时任务激活）→ used 已激活；也支持手动指定激活日期强制发布。
-// 句子三通道：手动加句 / 批量导入（中文句末标点+换行切分，前端预览切分结果）/ AI 批量生成（场景+提示词+每阶数量）。
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Alert, AutoComplete, Button, Card, Empty, Input, InputNumber, Modal, Popconfirm,
-  Select, Space, Spin, Table, Tag, Tooltip,
+  Select, Space, Spin, Table, Tabs, Tag,
 } from "antd"
 import {
-  ArrowLeft, CalendarClock, ListPlus, Pencil, Plus, Send, Sparkles, Trash2, Upload, Wand2,
+  ArrowLeft, ListPlus, Pencil, Plus, Sparkles, Trash2, Upload, Wand2,
 } from "lucide-react"
 import { api, apiJson, postJson } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import {
-  MAX_ZH_LEN, SCENARIOS, SOURCE_LABEL, STATUS_COLOR, STATUS_LABEL, TIER_COLOR, TIER_LABEL,
-  splitZhPreview, type GroupRow, type SentenceRow, type TierMeta,
+  MAX_ZH_LEN, SCENARIOS, STATUS_COLOR, STATUS_LABEL, TIER_COLOR, TIER_LABEL,
+  splitZhPreview, type GroupRow, type SentenceRow,
 } from "@/lib/translate"
 
 const TIER_OPTIONS = [
-  { value: 1, label: "1 · 简单" },
-  { value: 2, label: "2 · 中等" },
-  { value: 3, label: "3 · 困难" },
+  { value: 1, label: TIER_LABEL[1] },
+  { value: 2, label: TIER_LABEL[2] },
+  { value: 3, label: TIER_LABEL[3] },
 ]
 
 type GroupDetail = {
   group: GroupRow
   sentences: SentenceRow[]
   tier_counts: Record<string, number>
-  tiers: TierMeta[]
 }
-
-/** 生成结果条目（后端已入库，这里预览供复核） */
-type GeneratedRow = SentenceRow & { tier: number }
 
 export default function TranslateAdminPage() {
   // ---------------- 组列表 ----------------
   const [groups, setGroups] = useState<GroupRow[]>([])
-  const [tiers, setTiers] = useState<TierMeta[]>([])
-  const [today, setToday] = useState("")
   const [loading, setLoading] = useState(false)
   const [denied, setDenied] = useState(false)
 
@@ -45,9 +36,14 @@ export default function TranslateAdminPage() {
   const [openGroupId, setOpenGroupId] = useState<number | null>(null)
   const [detail, setDetail] = useState<GroupDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const detailRequest = useRef<AbortController | null>(null)
+  const selectedChapter = useRef<number | null>(null)
 
   // ---------------- 新建组 ----------------
-  const [createOpen, setCreateOpen] = useState(false)
+  const [chapterFormOpen, setChapterFormOpen] = useState(false)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [savingChapter, setSavingChapter] = useState(false)
+  const [activeTier, setActiveTier] = useState(1)
   const [newGroup, setNewGroup] = useState({ title: "", scenario: "", note: "" })
 
   // ---------------- 手动加句 / 编辑句子 ----------------
@@ -64,143 +60,125 @@ export default function TranslateAdminPage() {
 
   // ---------------- AI 生成 ----------------
   const [genOpen, setGenOpen] = useState(false)
-  const [genForm, setGenForm] = useState({ scenario: "日常生活", prompt: "", t1: 4, t2: 4, t3: 3 })
+  const [genForm, setGenForm] = useState({ prompt: "", t1: 0, t2: 0, t3: 0 })
   const [genBusy, setGenBusy] = useState(false)
-  const [genResult, setGenResult] = useState<GeneratedRow[] | null>(null)
+  const [genResult, setGenResult] = useState<SentenceRow[] | null>(null)
   const [genWarning, setGenWarning] = useState("")
 
   const [busyId, setBusyId] = useState<number | null>(null)
-  const [dateGroupId, setDateGroupId] = useState<number | null>(null)
-  const [dateValue, setDateValue] = useState("")
-  const [activating, setActivating] = useState(false)
 
-  const loadGroups = useCallback(() => {
+  const loadGroups = useCallback(async () => {
     setLoading(true)
-    apiJson("/api/admin/translate/groups")
-      .then((j) => {
-        setGroups(j.groups || [])
-        setTiers(j.tiers || [])
-        setToday(j.today || "")
-        setDenied(false)
-      })
-      .catch((e: Error) => {
-        if (String(e.message).includes("403")) setDenied(true)
-        else toast.error(e.message || "加载句子组失败")
-      })
-      .finally(() => setLoading(false))
+    try {
+      const response = await api("/api/admin/translate/groups")
+      setDenied(response.status === 403)
+      if (response.status === 403) return
+      if (!response.ok) throw new Error("加载章节失败")
+      const data: { groups: GroupRow[] } = await response.json()
+      setGroups(data.groups)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "加载章节失败")
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   const loadDetail = useCallback((id: number) => {
+    if (selectedChapter.current !== id) return
+    detailRequest.current?.abort()
+    const controller = new AbortController()
+    detailRequest.current = controller
     setDetailLoading(true)
-    apiJson<GroupDetail>(`/api/admin/translate/groups/${id}`)
-      .then(setDetail)
-      .catch((e: Error) => toast.error(e.message || "加载组详情失败"))
-      .finally(() => setDetailLoading(false))
+    apiJson<GroupDetail>(`/api/admin/translate/groups/${id}`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setDetail(result) })
+      .catch((e: Error) => { if (!controller.signal.aborted) toast.error(e.message || "加载章节失败") })
+      .finally(() => { if (!controller.signal.aborted) setDetailLoading(false) })
   }, [])
 
   useEffect(() => { loadGroups() }, [loadGroups])
-  useEffect(() => { if (openGroupId != null) loadDetail(openGroupId) }, [openGroupId, loadDetail])
+  useEffect(() => {
+    if (openGroupId != null) loadDetail(openGroupId)
+    return () => detailRequest.current?.abort()
+  }, [openGroupId, loadDetail])
 
   const sentences = useMemo(() => detail?.sentences || [], [detail])
 
   // ================= 组操作 =================
 
-  async function createGroup() {
-    const title = newGroup.title.trim()
-    if (!title) { toast.warning("请填写组标题"); return }
-    try {
-      const j = await postJson("/api/admin/translate/groups", newGroup)
-      toast.success(`句子组「${j.group?.title || title}」已创建（草稿）`)
-      setCreateOpen(false)
-      setNewGroup({ title: "", scenario: "", note: "" })
-      loadGroups()
-      openGroup(j.id)
-    } catch (e: any) { toast.error(e.message || "创建失败") }
+  function openChapterForm(chapter?: GroupRow) {
+    setEditingId(chapter?.id ?? null)
+    setNewGroup({ title: chapter?.title ?? "", scenario: chapter?.scenario ?? "", note: chapter?.note ?? "" })
+    setChapterFormOpen(true)
   }
 
-  /** 打开组详情（setOpenGroupId 驱动 effect 取数；已在该组则手动刷新） */
+  async function saveChapter() {
+    const title = newGroup.title.trim()
+    const scenario = newGroup.scenario.trim()
+    if (!title || !scenario) { toast.warning("请填写章节标题和场景"); return }
+    setSavingChapter(true)
+    const body = { ...newGroup, title, scenario }
+    try {
+      if (editingId === null) {
+        const created = await postJson("/api/admin/translate/groups", body)
+        openGroup(created.id)
+        toast.success("已创建章节草稿")
+      } else {
+        await apiJson(`/api/admin/translate/groups/${editingId}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        })
+        if (openGroupId === editingId) loadDetail(editingId)
+        toast.success("章节信息已保存")
+      }
+      setChapterFormOpen(false)
+      loadGroups()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "保存失败")
+    } finally {
+      setSavingChapter(false)
+    }
+  }
+
   function openGroup(id: number) {
-    if (openGroupId === id) loadDetail(id)
-    else setOpenGroupId(id)
+    selectedChapter.current = id
+    setDetail(null)
+    setActiveTier(1)
+    setOpenGroupId(id)
   }
 
   function backToList() {
+    selectedChapter.current = null
     setOpenGroupId(null)
     setDetail(null)
     loadGroups()
   }
 
-  async function queueGroup(g: GroupRow) {
-    setBusyId(g.id)
+  async function setPublication(chapter: GroupRow, published: boolean) {
+    setBusyId(chapter.id)
     try {
-      await apiJson(`/api/admin/translate/groups/${g.id}/queue`, { method: "POST" })
-      toast.success(`「${g.title}」已入队，0 点自动激活`)
-      loadGroups()
-      if (openGroupId === g.id) loadDetail(g.id)
-    } catch (e: any) { toast.error(e.message || "入队失败") }
-    setBusyId(null)
-  }
-
-  async function unqueueGroup(g: GroupRow) {
-    setBusyId(g.id)
-    try {
-      await apiJson(`/api/admin/translate/groups/${g.id}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "draft", activated_date: "" }),
+      await apiJson(`/api/admin/translate/groups/${chapter.id}/publication`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ published }),
       })
-      toast.success(`「${g.title}」已退回草稿`)
+      toast.success(published ? "章节已发布，C 端可以练习" : "章节已下架")
       loadGroups()
-      if (openGroupId === g.id) loadDetail(g.id)
-    } catch (e: any) { toast.error(e.message || "操作失败") }
-    setBusyId(null)
-  }
-
-  function openDatePicker(g: GroupRow) {
-    setDateGroupId(g.id)
-    setDateValue(g.activated_date || "")
-  }
-
-  async function applyDate() {
-    if (dateGroupId == null) return
-    setBusyId(dateGroupId)
-    try {
-      const payload: Record<string, string> = dateValue ? { activated_date: dateValue } : { activated_date: "" }
-      const j = await apiJson(`/api/admin/translate/groups/${dateGroupId}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-      })
-      toast.success(dateValue
-        ? `已强制发布到 ${dateValue}（${j.group?.status === "used" ? "已激活" : j.group?.status}）`
-        : "已清除激活日期")
-      const gid = dateGroupId
-      setDateGroupId(null)
-      loadGroups()
-      if (openGroupId === gid) loadDetail(gid)
-    } catch (e: any) { toast.error(e.message || "设置失败") }
-    setBusyId(null)
+      if (openGroupId === chapter.id) loadDetail(chapter.id)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "更新发布状态失败")
+    } finally {
+      setBusyId(null)
+    }
   }
 
   async function removeGroup(g: GroupRow) {
     setBusyId(g.id)
     try {
-      await api(`/api/admin/translate/groups/${g.id}`, { method: "DELETE" })
+      await apiJson(`/api/admin/translate/groups/${g.id}`, { method: "DELETE" })
       toast.success(`「${g.title}」已删除`)
       if (openGroupId === g.id) backToList()
       loadGroups()
     } catch (e: any) { toast.error(e.message || "删除失败") }
     setBusyId(null)
-  }
-
-  /** 手动补跑当日激活（与 0 点定时任务同一逻辑，幂等） */
-  async function activateToday() {
-    setActivating(true)
-    try {
-      const j = await postJson("/api/admin/translate/activate-today", {})
-      if (j.activated) toast.success(`已激活「${j.title}」作为 ${j.date} 的内容`)
-      else toast.info(`未激活：${j.reason || "当天已有激活组或队列为空"}`)
-      loadGroups()
-      if (openGroupId != null) loadDetail(openGroupId)
-    } catch (e: any) { toast.error(e.message || "激活失败") }
-    setActivating(false)
   }
 
   // ================= 句子操作 =================
@@ -247,7 +225,7 @@ export default function TranslateAdminPage() {
   async function removeSentence(s: SentenceRow) {
     if (!detail) return
     try {
-      await api(`/api/admin/translate/sentences/${s.id}`, { method: "DELETE" })
+      await apiJson(`/api/admin/translate/sentences/${s.id}`, { method: "DELETE" })
       toast.success("句子已删除")
       loadDetail(detail.group.id)
       loadGroups()
@@ -282,13 +260,13 @@ export default function TranslateAdminPage() {
   async function doGenerate() {
     if (!detail) return
     const counts = { t1: genForm.t1, t2: genForm.t2, t3: genForm.t3 }
-    if (counts.t1 + counts.t2 + counts.t3 === 0) { toast.warning("请至少设置一个阶梯的数量"); return }
+    if (counts.t1 + counts.t2 + counts.t3 === 0) { toast.warning("请至少设置一种难度的数量"); return }
     setGenBusy(true)
     setGenResult(null)
     setGenWarning("")
     try {
       const j = await postJson(`/api/admin/translate/groups/${detail.group.id}/generate`, {
-        scenario: genForm.scenario, prompt: genForm.prompt, counts,
+        prompt: genForm.prompt, counts,
       })
       setGenResult(j.sentences || [])
       setGenWarning(j.warning || "")
@@ -302,10 +280,10 @@ export default function TranslateAdminPage() {
     setGenBusy(false)
   }
 
-  async function discardGenerated(s: GeneratedRow) {
+  async function discardGenerated(s: SentenceRow) {
     if (!detail) return
     try {
-      await api(`/api/admin/translate/sentences/${s.id}`, { method: "DELETE" })
+      await apiJson(`/api/admin/translate/sentences/${s.id}`, { method: "DELETE" })
       setGenResult((rows) => (rows || []).filter((r) => r.id !== s.id))
       loadDetail(detail.group.id)
       loadGroups()
@@ -317,63 +295,50 @@ export default function TranslateAdminPage() {
   if (denied) {
     return (
       <Card>
-        <Empty description="无「翻译句子库」页面权限，请联系超级管理员在 /perm 分配" />
+        <Empty description="当前账号无权管理翻译章节" />
       </Card>
     )
   }
 
+  function publicationButton(chapter: GroupRow, count: number) {
+    if (chapter.status === "used") {
+      return <Popconfirm title="下架后 C 端将隐藏本章，已保存的练习记录会保留" okText="下架" cancelText="取消"
+        onConfirm={() => setPublication(chapter, false)}>
+        <Button size="small" loading={busyId === chapter.id}>下架</Button>
+      </Popconfirm>
+    }
+    return <Button size="small" type="primary" disabled={!count} loading={busyId === chapter.id}
+      onClick={() => setPublication(chapter, true)}>发布</Button>
+  }
+
+  const scenes = [...new Set(groups.map((group) => group.scenario?.trim() || "综合练习"))]
   const groupColumns = [
     {
-      title: "标题", dataIndex: "title",
-      render: (_: unknown, g: GroupRow) => (
-        <button onClick={() => openGroup(g.id)} className="inline-flex items-center gap-1.5 font-medium text-blue-600 hover:underline dark:text-blue-400">
-          <ListPlus size={14} /> {g.title} <span className="text-[10px] font-normal text-zinc-400">#{g.id}</span>
-        </button>
+      title: "章节", dataIndex: "title",
+      render: (title: string, chapter: GroupRow) => (
+        <Button type="link" className="!px-0" onClick={() => openGroup(chapter.id)}>{title}</Button>
       ),
     },
     {
-      title: "状态", dataIndex: "status", width: 100,
-      render: (s: GroupRow["status"], g: GroupRow) => (
-        <Space size={4}>
-          <Tag color={STATUS_COLOR[s]}>{STATUS_LABEL[s] || s}</Tag>
-          {g.status === "used" && g.activated_date === today && <Tag color="blue">今日</Tag>}
-        </Space>
-      ),
-    },
-    { title: "句子数", dataIndex: "sentence_count", width: 90, align: "center" as const },
-    {
-      title: "激活日期", dataIndex: "activated_date", width: 130,
-      render: (d: string | null) => d
-        ? <span className="font-mono text-xs">{d}</span>
-        : <span className="text-xs text-zinc-400">—</span>,
+      title: "场景", dataIndex: "scenario",
+      filters: scenes.map((scene) => ({ text: scene, value: scene })),
+      onFilter: (value: unknown, chapter: GroupRow) => (chapter.scenario?.trim() || "综合练习") === value,
+      render: (scene: string) => scene?.trim() || "综合练习",
     },
     {
-      title: "来源", dataIndex: "source", width: 100,
-      render: (s: GroupRow["source"], g: GroupRow) => (
-        <Tooltip title={g.scenario ? `场景：${g.scenario}` : undefined}>
-          <Tag>{SOURCE_LABEL[s] || s}</Tag>
-        </Tooltip>
-      ),
+      title: "状态", dataIndex: "status", width: 116,
+      render: (status: GroupRow["status"]) => <Tag color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>,
     },
+    { title: "题目数", dataIndex: "sentence_count", width: 88, align: "center" as const },
     {
-      title: "创建时间", dataIndex: "created_at", width: 150,
-      render: (v: string) => <span className="text-xs text-zinc-400 whitespace-nowrap">{String(v || "").slice(0, 16)}</span>,
-    },
-    {
-      title: "操作", key: "op", width: 340, align: "right" as const,
-      render: (_: unknown, g: GroupRow) => (
+      title: "操作", key: "op", width: 240, align: "right" as const,
+      render: (_: unknown, chapter: GroupRow) => (
         <Space size={4} wrap>
-          <Button size="small" icon={<Pencil size={12} />} onClick={() => openGroup(g.id)}>句子管理</Button>
-          {g.status === "queued"
-            ? <Button size="small" loading={busyId === g.id} onClick={() => unqueueGroup(g)}>退回草稿</Button>
-            : <Button size="small" type={g.status === "draft" ? "primary" : "default"} ghost={g.status !== "draft"}
-                loading={busyId === g.id} disabled={g.status === "used"} onClick={() => queueGroup(g)}>
-                <Send size={12} className="mr-1" />入队
-              </Button>}
-          <Button size="small" icon={<CalendarClock size={12} />} onClick={() => openDatePicker(g)}>激活日期</Button>
-          <Popconfirm title="删除后句子一并删除，确定？" okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
-            onConfirm={() => removeGroup(g)}>
-            <Button size="small" danger icon={<Trash2 size={12} />} loading={busyId === g.id} />
+          <Button size="small" onClick={() => openChapterForm(chapter)}>编辑章节</Button>
+          {publicationButton(chapter, chapter.sentence_count)}
+          <Popconfirm title="删除章节及其中的全部题目？" okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+            onConfirm={() => removeGroup(chapter)}>
+            <Button size="small" danger aria-label="删除章节" icon={<Trash2 size={12} />} loading={busyId === chapter.id} />
           </Popconfirm>
         </Space>
       ),
@@ -381,12 +346,6 @@ export default function TranslateAdminPage() {
   ]
 
   const sentenceColumns = [
-    {
-      title: "阶梯", dataIndex: "tier", width: 90,
-      filters: TIER_OPTIONS.map((o) => ({ text: o.label, value: o.value })),
-      onFilter: (v: unknown, s: SentenceRow) => s.tier === v,
-      render: (t: number) => <Tag color={TIER_COLOR[t]}>{TIER_LABEL[t] || t}</Tag>,
-    },
     {
       title: "中文原句", dataIndex: "zh_text",
       render: (v: string) => (
@@ -417,50 +376,76 @@ export default function TranslateAdminPage() {
     },
   ]
 
-  // ---------------- 组详情视图 ----------------
+  const chapterForm = (
+    <Modal open={chapterFormOpen} title={editingId === null ? "新建场景章节" : "编辑章节"}
+      okText="保存" cancelText="取消" confirmLoading={savingChapter}
+      onOk={saveChapter} onCancel={() => setChapterFormOpen(false)} width={520}>
+      <div className="mt-3 flex flex-col gap-3">
+        <label className="flex flex-col gap-1">
+          章节标题
+          <Input maxLength={120} value={newGroup.title} placeholder="如：机场值机与登机"
+            onChange={(e) => setNewGroup({ ...newGroup, title: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1">
+          场景
+          <AutoComplete value={newGroup.scenario}
+            options={[...new Set([...scenes, ...SCENARIOS])].map((scene) => ({ value: scene }))}
+            filterOption={(text, option) => Boolean(option?.value.toLowerCase().includes(text.toLowerCase()))}
+            onChange={(scenario) => setNewGroup({ ...newGroup, scenario: scenario.slice(0, 60) })} placeholder="选择或输入场景" />
+        </label>
+        <label className="flex flex-col gap-1">
+          备注（可选）
+          <Input.TextArea rows={2} maxLength={255} value={newGroup.note}
+            onChange={(e) => setNewGroup({ ...newGroup, note: e.target.value })} />
+        </label>
+      </div>
+    </Modal>
+  )
+
   if (detail) {
-    const g = detail.group
+    const chapter = detail.group
     return (
       <div className="flex flex-col gap-3">
         <Card
           title={
             <Space wrap>
-              <Button icon={<ArrowLeft size={14} />} onClick={backToList}>返回列表</Button>
-              <span className="font-semibold">{g.title}</span>
-              <Tag color={STATUS_COLOR[g.status]}>{STATUS_LABEL[g.status]}</Tag>
-              <Tag>{SOURCE_LABEL[g.source] || g.source}</Tag>
-              {g.activated_date && <Tag color="blue">激活日期 {g.activated_date}</Tag>}
+              <Button icon={<ArrowLeft size={14} />} onClick={backToList}>章节列表</Button>
+              <span>{chapter.title}</span>
+              <Tag color={STATUS_COLOR[chapter.status]}>{STATUS_LABEL[chapter.status]}</Tag>
             </Space>
           }
           extra={
             <Space wrap>
-              <Button icon={<Plus size={14} />} onClick={() => openAddSentence(1)}>手动加句</Button>
-              <Button icon={<Upload size={14} />} onClick={() => setImportOpen(true)}>批量导入</Button>
-              <Button type="primary" icon={<Sparkles size={14} />} onClick={() => { setGenResult(null); setGenWarning(""); setGenOpen(true) }}>AI 生成</Button>
-              {g.status !== "queued" && g.status !== "used" && (
-                <Button icon={<Send size={14} />} onClick={() => queueGroup(g)} loading={busyId === g.id}>入队</Button>
-              )}
+              <Button size="small" onClick={() => openChapterForm(chapter)}>编辑章节</Button>
+              {publicationButton(chapter, sentences.length)}
             </Space>
           }
         >
-          {g.note && <div className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">备注：{g.note}</div>}
-          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            {tiers.map((t) => (
-              <span key={t.tier}>
-                <Tag color={TIER_COLOR[t.tier]}>{t.name}</Tag>
-                {detail.tier_counts?.[String(t.tier)] ?? 0} 句
-              </span>
-            ))}
-            <span className="text-zinc-400">· 共 {sentences.length} 句（建议每阶 3-5 句）</span>
-          </div>
-          {g.status === "draft" && sentences.length > 0 && (
-            <Alert className="mb-3" type="info" showIcon
-              message="该组仍为草稿：点「入队」后由 0 点定时任务自动激活为当天内容；也可在列表用「激活日期」强制发布。" />
-          )}
-          <Table rowKey="id" size="middle" loading={detailLoading} columns={sentenceColumns as any}
-            dataSource={sentences} pagination={false} scroll={{ x: 720 }}
-            locale={{ emptyText: "还没有句子，用上方「手动加句 / 批量导入 / AI 生成」填充" }} />
+          <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
+            {chapter.scenario || "综合练习"}{chapter.note && ` · ${chapter.note}`}
+          </p>
+          <Tabs activeKey={String(activeTier)} onChange={(key) => setActiveTier(Number(key))}
+            items={TIER_OPTIONS.map(({ value, label }) => ({
+              key: String(value), label: `${label} · ${detail.tier_counts[String(value)] ?? 0}`,
+            }))}
+            tabBarExtraContent={
+              <Space wrap>
+                <Button icon={<Plus size={14} />} onClick={() => openAddSentence(activeTier)}>手动加题</Button>
+                <Button icon={<Upload size={14} />} onClick={() => { setImportTier(activeTier); setImportOpen(true) }}>批量导入</Button>
+                <Button icon={<Sparkles size={14} />} onClick={() => {
+                  setGenForm({ prompt: "", t1: activeTier === 1 ? 4 : 0, t2: activeTier === 2 ? 4 : 0, t3: activeTier === 3 ? 3 : 0 })
+                  setGenResult(null)
+                  setGenWarning("")
+                  setGenOpen(true)
+                }}>AI 生成</Button>
+              </Space>
+            } />
+          <Table rowKey="id" size="middle" loading={detailLoading} columns={sentenceColumns}
+            dataSource={sentences.filter((row) => row.tier === activeTier)}
+            pagination={{ pageSize: 20 }} scroll={{ x: 620 }}
+            locale={{ emptyText: "当前难度还没有题目" }} />
         </Card>
+        {chapterForm}
 
         {/* 手动加句 / 编辑句子 */}
         <Modal open={sentOpen} title={sentDraft.id == null ? "手动加句" : `编辑句子 #${sentDraft.id}`}
@@ -474,12 +459,12 @@ export default function TranslateAdminPage() {
             </div>
             <div className="flex gap-3">
               <div className="flex-1">
-                <div className="mb-1 text-xs text-zinc-500">阶梯</div>
+                <div className="mb-1 text-xs text-zinc-500">难度</div>
                 <Select className="w-full" value={sentDraft.tier} options={TIER_OPTIONS}
                   onChange={(v) => setSentDraft({ ...sentDraft, tier: v })} />
               </div>
               <div className="flex-1">
-                <div className="mb-1 text-xs text-zinc-500">排序（留空自动排到该阶梯末尾）</div>
+                <div className="mb-1 text-xs text-zinc-500">排序（留空自动排到该难度末尾）</div>
                 <InputNumber className="!w-full" min={0} max={999} value={sentDraft.sort_order}
                   onChange={(v) => setSentDraft({ ...sentDraft, sort_order: v })} />
               </div>
@@ -498,7 +483,7 @@ export default function TranslateAdminPage() {
           cancelText="取消" confirmLoading={importBusy} onOk={doImport} onCancel={() => setImportOpen(false)} width={680}>
           <div className="mt-3 flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <span className="text-xs text-zinc-500">导入到阶梯</span>
+              <span className="text-xs text-zinc-500">导入到难度</span>
               <Select className="w-40" value={importTier} options={TIER_OPTIONS} onChange={setImportTier} />
             </div>
             <Input.TextArea rows={7} value={importText} onChange={(e) => setImportText(e.target.value)}
@@ -518,7 +503,7 @@ export default function TranslateAdminPage() {
                 ))}
               </div>
             )}
-            <div className="text-xs text-zinc-400">入库时会再次去重（与组内已有句子相同的自动跳过）。</div>
+            <div className="text-xs text-zinc-400">入库时会再次去重（与本章已有句子相同的自动跳过）。</div>
           </div>
         </Modal>
 
@@ -534,13 +519,7 @@ export default function TranslateAdminPage() {
             </Space>
           }>
           <div className="mt-3 flex flex-col gap-3">
-            <div className="flex gap-3">
-              <div className="flex-1">
-                <div className="mb-1 text-xs text-zinc-500">场景</div>
-                <AutoComplete className="w-full" value={genForm.scenario} options={SCENARIOS.map((s) => ({ value: s }))}
-                  onChange={(v) => setGenForm({ ...genForm, scenario: v })} placeholder="如：机场出行" />
-              </div>
-            </div>
+            <p className="text-sm">出题场景：{chapter.scenario || chapter.title}</p>
             <div>
               <div className="mb-1 text-xs text-zinc-500">提示词（可选，补充出题要求）</div>
               <Input.TextArea rows={2} maxLength={500} value={genForm.prompt}
@@ -562,7 +541,7 @@ export default function TranslateAdminPage() {
             </div>
             {genBusy && (
               <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-500">
-                <Spin size="small" /> AI 正在按阶梯出题（10-50 字中文 + 参考英文），通常需要 1-2 分钟，请勿关闭…
+                <Spin size="small" /> AI 正在按难度出题（10-50 字中文 + 参考英文），通常需要 1-2 分钟，请勿关闭…
               </div>
             )}
             {genWarning && !genBusy && <Alert type="warning" showIcon message={genWarning} />}
@@ -591,70 +570,22 @@ export default function TranslateAdminPage() {
     )
   }
 
-  // ---------------- 组列表视图 ----------------
+  if (openGroupId !== null) {
+    return <Card loading={detailLoading}>
+      <Button icon={<ArrowLeft size={14} />} onClick={backToList}>章节列表</Button>
+      {!detailLoading && <Button onClick={() => loadDetail(openGroupId)}>重试加载</Button>}
+    </Card>
+  }
+
   return (
     <Card
-      title={<span className="inline-flex items-center gap-2"><ListPlus size={17} /> 翻译句子库</span>}
-      extra={
-        <Space wrap>
-          <Tooltip title="手动补跑当日激活（与 0 点定时任务同一逻辑，幂等）">
-            <Button icon={<CalendarClock size={14} />} loading={activating} onClick={activateToday}>立即激活今日</Button>
-          </Tooltip>
-          <Button type="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>新建句子组</Button>
-        </Space>
-      }
+      title={<span className="inline-flex items-center gap-2"><ListPlus size={17} /> 翻译章节管理</span>}
+      extra={<Button type="primary" icon={<Plus size={14} />} onClick={() => openChapterForm()}>新建场景章节</Button>}
     >
-      <div className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
-        今天 <span className="font-mono">{today}</span> · 待激活队列 {groups.filter((g) => g.status === "queued").length} 组 ·
-        每天 0 点自动取队首一组激活为当天 C 端练习内容（草稿组需先「入队」）
-      </div>
-      <Table rowKey="id" size="middle" loading={loading} columns={groupColumns as any} dataSource={groups}
-        pagination={{ pageSize: 20, showSizeChanger: true }} scroll={{ x: 900 }}
-        locale={{ emptyText: "还没有句子组，点右上角「新建句子组」开始" }} />
-
-      {/* 新建组 */}
-      <Modal open={createOpen} title="新建句子组" okText="创建" cancelText="取消" onOk={createGroup}
-        onCancel={() => setCreateOpen(false)} width={520}>
-        <div className="mt-3 flex flex-col gap-3">
-          <div>
-            <div className="mb-1 text-xs text-zinc-500">标题（必填）</div>
-            <Input maxLength={120} showCount value={newGroup.title} placeholder="如：2026-09-22 日常生活翻译"
-              onChange={(e) => setNewGroup({ ...newGroup, title: e.target.value })} />
-          </div>
-          <div>
-            <div className="mb-1 text-xs text-zinc-500">场景（可选，AI 生成时作默认场景）</div>
-            <AutoComplete className="w-full" value={newGroup.scenario} options={SCENARIOS.map((s) => ({ value: s }))}
-              onChange={(v) => setNewGroup({ ...newGroup, scenario: v })} placeholder="如：机场出行" />
-          </div>
-          <div>
-            <div className="mb-1 text-xs text-zinc-500">备注（可选）</div>
-            <Input.TextArea rows={2} maxLength={255} value={newGroup.note}
-              onChange={(e) => setNewGroup({ ...newGroup, note: e.target.value })} />
-          </div>
-          <div className="text-xs text-zinc-400">创建后为草稿状态，填充句子再「入队」等 0 点激活。</div>
-        </div>
-      </Modal>
-
-      {/* 设置激活日期 */}
-      <Modal open={dateGroupId != null} title="设置激活日期（强制发布）" okText="保存" cancelText="取消"
-        onOk={applyDate} onCancel={() => setDateGroupId(null)} width={460}>
-        <div className="mt-3 flex flex-col gap-3">
-          <div className="text-xs text-zinc-500">
-            填写日期即把该组标记为「已激活」并作为该日 C 端内容；清空则退回草稿。
-            正常流程建议用「入队」交给 0 点定时任务。
-          </div>
-          <Input className="font-mono" placeholder="YYYY-MM-DD，如 2026-09-25" value={dateValue}
-            onChange={(e) => setDateValue(e.target.value.trim())} />
-          <Space wrap>
-            <Button size="small" onClick={() => setDateValue(today)}>今天（{today}）</Button>
-            <Button size="small" onClick={() => {
-              const d = new Date(); d.setDate(d.getDate() + 1)
-              setDateValue(d.toISOString().slice(0, 10))
-            }}>明天</Button>
-            <Button size="small" danger onClick={() => setDateValue("")}>清空</Button>
-          </Space>
-        </div>
-      </Modal>
+      <Table rowKey="id" size="middle" loading={loading} columns={groupColumns} dataSource={groups}
+        pagination={{ pageSize: 20, showSizeChanger: true }} scroll={{ x: 660 }}
+        locale={{ emptyText: "还没有翻译章节" }} />
+      {chapterForm}
     </Card>
   )
 }

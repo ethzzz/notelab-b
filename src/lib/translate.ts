@@ -1,4 +1,4 @@
-// 每日英语翻译练习（B 端句子库）公共类型与工具：
+// 英语翻译练习（B 端章节管理）公共类型与工具：
 // 接口契约以 notelab-java TranslateAdminController（/api/admin/translate）为准。
 
 export type GroupStatus = "draft" | "queued" | "used"
@@ -32,8 +32,8 @@ export type TierMeta = { tier: number; name: string; desc: string }
 
 export const STATUS_LABEL: Record<GroupStatus, string> = {
   draft: "草稿",
-  queued: "已入队",
-  used: "已激活",
+  queued: "待发布",
+  used: "已发布",
 }
 
 export const STATUS_COLOR: Record<GroupStatus, string> = {
@@ -42,13 +42,7 @@ export const STATUS_COLOR: Record<GroupStatus, string> = {
   used: "success",
 }
 
-export const SOURCE_LABEL: Record<GroupSource, string> = {
-  manual: "手动",
-  import: "批量导入",
-  llm: "AI 生成",
-}
-
-export const TIER_LABEL: Record<number, string> = { 1: "简单", 2: "中等", 3: "困难" }
+export const TIER_LABEL: Record<number, string> = { 1: "简单", 2: "普通", 3: "困难" }
 export const TIER_COLOR: Record<number, string> = { 1: "green", 2: "gold", 3: "volcano" }
 
 /** 中文句末标点（与后端 TranslateService.SENT_END 一致） */
