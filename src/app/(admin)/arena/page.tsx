@@ -4,9 +4,6 @@ import { useEffect, useState } from "react"
 import { Button, Input, Tag, Card, Spin } from "antd"
 import { api, apiJson } from "@/lib/api"
 
-// 图像/语音/多模态模型不能走 chat/completions，过滤掉
-const NON_CHAT = /image|audio|tts|wan|vl|vision/i
-
 type ArenaResult = { model: string; content?: string; error?: string; loading?: boolean }
 
 export default function ArenaPage() {
@@ -18,16 +15,10 @@ export default function ArenaPage() {
 
   useEffect(() => {
     apiJson("/api/models").then((j) => {
-      const list: string[] = (j.models || []).filter((m: string) => !NON_CHAT.test(m))
+      const list: string[] = j.models || []
       setModels(list)
-      const pick: string[] = []
-      const seen: string[] = []
-      for (const m of list) {
-        const vendor = m.split("-")[0]
-        if (!seen.includes(vendor)) { seen.push(vendor); pick.push(m) }
-        if (pick.length >= 3) break
-      }
-      setSelected(pick.length ? pick : list.slice(0, 3))
+      const preferred = list.includes(j.default) ? [j.default, ...list.filter((alias) => alias !== j.default)] : list
+      setSelected(preferred.slice(0, 3))
     }).catch(() => {})
   }, [])
 

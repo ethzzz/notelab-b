@@ -1,13 +1,4 @@
 "use client"
-// 系统管理 → 模型用量（2026-10-20 接 DeepSeek 后加）
-//
-// 这一页回答两个问题：
-//   ① 这些天烧了多少（token / 请求 / 失败数，按天、按模型、按 key 分开看）
-//   ② 今天还能烧多少（每日限额 + 剩余 + provider 余额）
-//
-// 数据来源：/api/admin/llm-usage（仅超管）。账本是**我们自己记的**（表 llm_usage）——
-// DeepSeek 只提供余额接口、没有按天用量历史，所以限额只能靠本地账本算。
-// ⚠️ 限额保存是**整份替换**（enabled + dailyTokens + dailyRequests 三个字段一起写）。
 import { useCallback, useEffect, useState } from "react"
 import { Alert, Button, Card, Descriptions, InputNumber, Space, Statistic, Switch, Table, Tag, Tooltip } from "antd"
 import { RefreshCw, Save } from "lucide-react"
@@ -15,19 +6,14 @@ import { apiJson } from "@/lib/api"
 import { toast } from "@/lib/toast"
 
 type DayRow = { day: string; requests: number; tokens: number; failures: number }
-type AggRow = { model?: string; key_mask?: string; requests: number; tokens: number }
-type BalanceInfo = { currency?: string; total_balance?: string; granted_balance?: string; topped_up_balance?: string }
+type AggRow = { model: string; requests: number; tokens: number }
 type Summary = {
   today: { tokens: number; requests: number }
   limits: { enabled: boolean; dailyTokens: number; dailyRequests: number }
   remainingTokens: number | null
   model: string
-  keyMask: string
-  keyCount: number
   days: DayRow[]
   byModel: AggRow[]
-  byKey: AggRow[]
-  balance: { ok: boolean; available?: boolean; infos?: BalanceInfo[]; reason?: string }
 }
 
 const fmt = (n?: number | null) => (n == null ? "-" : n.toLocaleString("zh-CN"))
@@ -82,23 +68,12 @@ export default function LlmUsagePage() {
     : 0
   const overLimit = !!(data?.limits.enabled && data.limits.dailyTokens > 0 && data.today.tokens >= data.limits.dailyTokens)
 
-  const balanceText = (() => {
-    const b = data?.balance
-    if (!b) return "-"
-    if (!b.ok) return `未知（${b.reason || "接口不可用"}）`
-    const infos = b.infos || []
-    if (!infos.length) return "未知"
-    return infos.map((i) => `${i.total_balance ?? "?"} ${i.currency ?? ""}`).join(" / ")
-  })()
-
   return (
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="m-0 text-xl font-semibold">🔋 模型用量</h1>
         <p className="mt-1 mb-0 text-sm text-zinc-500">
-          当前 provider：<b>{data?.model ?? "-"}</b>（key {data?.keyMask || "-"}
-          {data && data.keyCount > 1 ? `，共 ${data.keyCount} 把轮换` : ""}）。
-          用量是我们自己记的账（表 <code>llm_usage</code>）：DeepSeek 只给余额、没有按天用量接口。
+          默认模型别名 <b>{data?.model ?? "-"}</b> · NoteLab 业务用量与每日限额
         </p>
       </div>
 
@@ -125,7 +100,6 @@ export default function LlmUsagePage() {
           <Statistic title="剩余" value={data?.remainingTokens ?? -1}
             formatter={(v) => (Number(v) < 0 ? "不限制" : fmt(Number(v)))} />
           <Statistic title="用掉" value={usedPct} suffix="%" />
-          <Statistic title="账户余额" value={balanceText} valueStyle={{ fontSize: 16 }} />
         </Space>
       </Card>
 
@@ -167,38 +141,24 @@ export default function LlmUsagePage() {
               render: (v: number) => (v > 0 ? <Tag color="red">{v}</Tag> : <span className="text-zinc-400">0</span>),
             },
           ]}
-          locale={{ emptyText: "还没有用量记录（切到 DeepSeek 之后第一次调用才会有）" }} />
+          locale={{ emptyText: "还没有用量记录" }} />
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card size="small" title="按模型">
-          <Table<AggRow> size="small" rowKey="model" pagination={false} dataSource={data?.byModel || []}
-            columns={[
-              { title: "模型", dataIndex: "model" },
-              { title: "请求", dataIndex: "requests", width: 90, render: (v) => fmt(v) },
-              { title: "tokens", dataIndex: "tokens", width: 120, render: (v) => fmt(v) },
-            ]} />
-        </Card>
-        <Card size="small" title="按 key（掩码）">
-          <Table<AggRow> size="small" rowKey="key_mask" pagination={false} dataSource={data?.byKey || []}
-            columns={[
-              { title: "key", dataIndex: "key_mask", render: (v) => <code>{v || "-"}</code> },
-              { title: "请求", dataIndex: "requests", width: 90, render: (v) => fmt(v) },
-              { title: "tokens", dataIndex: "tokens", width: 120, render: (v) => fmt(v) },
-            ]} />
-        </Card>
-      </div>
+      <Card size="small" title="按模型">
+        <Table<AggRow> size="small" rowKey="model" pagination={false} dataSource={data?.byModel || []}
+          columns={[
+            { title: "模型", dataIndex: "model" },
+            { title: "请求", dataIndex: "requests", width: 90, render: (v) => fmt(v) },
+            { title: "tokens", dataIndex: "tokens", width: 120, render: (v) => fmt(v) },
+          ]} />
+      </Card>
 
       <Descriptions size="small" column={1} title="口径说明">
         <Descriptions.Item label="记什么">
-          每次调用（成功/失败）一行：模型、key 掩码、token 用量、是否流式、HTTP 状态。
-          key 只存掩码，不存明文 —— 否则这张表本身就是泄露源。
+          记录模型别名、token 用量、流式请求和 HTTP 状态。
         </Descriptions.Item>
         <Descriptions.Item label="限额怎么算">
           只统计<b>今天成功</b>的调用（失败不消耗额度）。token 与请求两个维度取「先到者」。
-        </Descriptions.Item>
-        <Descriptions.Item label="余额">
-          实时查 provider 的 <code>/user/balance</code>（缓存 5 分钟）；换 provider 时该接口可能不存在，页面显示"未知"。
         </Descriptions.Item>
       </Descriptions>
     </div>
