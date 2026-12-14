@@ -24,7 +24,7 @@ import CodeMirror from "@uiw/react-codemirror"
 import { tags as t } from "@lezer/highlight"
 import { Button, Segmented, Tooltip } from "antd"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { MD_BODY_CSS, computeBlockStarts, renderMd } from "@/components/md-preview"
+import { MD_BODY_CSS, computeBlockStarts, handleMdCodeCopyClick, renderMd } from "@/components/md-preview"
 import { htmlToMarkdown } from "@/lib/html-to-md"
 import { toast } from "@/lib/toast"
 
@@ -582,6 +582,7 @@ export default function MdEditor({ value, onChange, minHeight = 480, height, onU
 			data-cm-ready={cmReady ? "1" : "0"}
 			className="md-body w-full overflow-auto px-4 py-2"
 			style={{ height: heightCss }}
+			onClick={(e) => { void handleMdCodeCopyClick(e) }}
 			dangerouslySetInnerHTML={{ __html: html }}
 		/>
 	)

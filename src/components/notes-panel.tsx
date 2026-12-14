@@ -366,6 +366,7 @@ export default function NotesPanel({
   }
 
   const columns = [
+    { title: "ID", dataIndex: "id", key: "id", width: 80 },
     {
       title: "标题", dataIndex: "title", key: "title",
       render: (t: string, r: NoteMeta) => (
