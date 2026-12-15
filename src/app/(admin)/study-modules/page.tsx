@@ -91,6 +91,7 @@ const GROUP_OPTIONS = [
   "AI 与数据",
   "编程语言",
   "项目实践",
+  "面试冲刺",
 ]
 
 const KIND_OPTIONS = [
