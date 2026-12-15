@@ -11,16 +11,22 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Segmented,
   Select,
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
 } from "antd"
 import type { ColumnsType } from "antd/es/table"
 import {
   BookOpen,
+  Code2,
+  Database,
   ExternalLink,
+  FileText,
+  FolderSync,
   ListTree,
   Pencil,
   Plus,
@@ -41,6 +47,12 @@ type StudyItemRow = {
   est_minutes: number
   sort_order: number
   enabled: number
+  source_type?: string
+  source_ref?: string
+  code_lang?: string
+  has_content?: number
+  has_code?: number
+  has_quiz?: number
 }
 
 type StudyModuleRow = {
@@ -48,6 +60,8 @@ type StudyModuleRow = {
   code: string
   title: string
   group_name: string
+  module_kind?: string
+  runner?: string
   icon: string
   accent_color: string
   description: string
@@ -55,8 +69,19 @@ type StudyModuleRow = {
   sort_order: number
   enabled: number
   item_count: number
+  content_count?: number
   total_minutes: number
   items: StudyItemRow[]
+}
+
+type ContentEditorDraft = {
+  item: StudyItemRow
+  source_type: string
+  source_ref: string
+  content_md: string
+  code_sample: string
+  code_lang: string
+  quiz_json: string
 }
 
 const GROUP_OPTIONS = [
@@ -68,6 +93,16 @@ const GROUP_OPTIONS = [
   "项目实践",
 ]
 
+const KIND_OPTIONS = [
+  { label: "系统路线 (roadmap)", value: "roadmap" },
+  { label: "编程语言 (language)", value: "language" },
+]
+
+const RUNNER_OPTIONS = [
+  { label: "仅展示代码 (none)", value: "none" },
+  { label: "浏览器 JS/TS Worker (worker)", value: "worker" },
+]
+
 const SAMPLE_IMPORT_JSON = JSON.stringify(
   {
     modules: [
@@ -75,6 +110,8 @@ const SAMPLE_IMPORT_JSON = JSON.stringify(
         code: "rust",
         title: "Rust 系统编程实战",
         group_name: "后端与运维",
+        module_kind: "roadmap",
+        runner: "none",
         icon: "🦀",
         accent_color: "#ea580c",
         description: "从所有权、生命周期到异步 Tokio 与 CLI 工程交付。",
@@ -89,14 +126,6 @@ const SAMPLE_IMPORT_JSON = JSON.stringify(
             est_minutes: 25,
             sort_order: 10,
           },
-          {
-            stage_name: "阶段一 · 所有权地基",
-            item_key: "rust-02",
-            title: "02 · 所有权、借用与切片",
-            article_url: "/blog/roadmaps/",
-            est_minutes: 40,
-            sort_order: 20,
-          },
         ],
       },
     ],
@@ -110,6 +139,8 @@ const EMPTY_MODULE_DRAFT = {
   code: "",
   title: "",
   group_name: "后端与运维",
+  module_kind: "roadmap",
+  runner: "none",
   icon: "🧭",
   accent_color: "#3b82f6",
   description: "",
@@ -131,21 +162,29 @@ const EMPTY_ITEM_DRAFT = {
 
 export default function StudyModulesAdminPage() {
   const [modules, setModules] = useState<StudyModuleRow[]>([])
+  const [kindFilter, setKindFilter] = useState<"all" | "roadmap" | "language">("all")
   const [redisOk, setRedisOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(false)
   const [denied, setDenied] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [syncingBlog, setSyncingBlog] = useState(false)
+  const [migratingLangs, setMigratingLangs] = useState(false)
 
   // 模块编辑弹窗
   const [modModalOpen, setModModalOpen] = useState(false)
   const [modDraft, setModDraft] = useState(EMPTY_MODULE_DRAFT)
   const [modSaving, setModSaving] = useState(false)
 
-  // 章节抽屉
+  // 章节抽屉与元信息编辑弹窗
   const [openModuleId, setOpenModuleId] = useState<number | null>(null)
   const [itemModalOpen, setItemModalOpen] = useState(false)
   const [itemDraft, setItemDraft] = useState(EMPTY_ITEM_DRAFT)
   const [itemSaving, setItemSaving] = useState(false)
+
+  // 在线正文 / 代码 / 测验编辑器抽屉
+  const [editorLoading, setEditorLoading] = useState(false)
+  const [editorSaving, setEditorSaving] = useState(false)
+  const [editorDraft, setEditorDraft] = useState<ContentEditorDraft | null>(null)
 
   // 批量导入弹窗
   const [importOpen, setImportOpen] = useState(false)
@@ -181,10 +220,64 @@ export default function StudyModulesAdminPage() {
     [modules, openModuleId],
   )
 
-  const totalItems = useMemo(
-    () => modules.reduce((acc, m) => acc + (m.item_count || 0), 0),
-    [modules],
-  )
+  const filteredModules = useMemo(() => {
+    if (kindFilter === "all") return modules
+    return modules.filter((m) =>
+      kindFilter === "language" ? m.module_kind === "language" : m.module_kind !== "language",
+    )
+  }, [modules, kindFilter])
+
+  const stats = useMemo(() => {
+    let roadmapCount = 0
+    let langCount = 0
+    let totalItems = 0
+    let totalContent = 0
+    for (const m of modules) {
+      if (m.module_kind === "language") langCount++
+      else roadmapCount++
+      totalItems += m.item_count || 0
+      totalContent += m.content_count || 0
+    }
+    return { roadmapCount, langCount, totalItems, totalContent }
+  }, [modules])
+
+  // ---------------- 统一内容同步 / 迁移 ----------------
+
+  const handleSyncBlog = async (moduleId?: number) => {
+    setSyncingBlog(true)
+    try {
+      const res = await postJson(
+        "/api/study-admin/sync-blog",
+        moduleId ? { module_id: moduleId } : {},
+      )
+      const miss = Array.isArray(res.missing) ? res.missing.length : 0
+      toast.success(
+        `博客正文同步完成：更新 ${res.synced ?? 0} 篇，跳过 ${res.skipped ?? 0} 篇${
+          miss > 0 ? `，未匹配 ${miss} 篇` : ""
+        }`,
+      )
+      await loadModules()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "同步博客正文失败")
+    } finally {
+      setSyncingBlog(false)
+    }
+  }
+
+  const handleMigrateLanguages = async () => {
+    setMigratingLangs(true)
+    try {
+      const res = await postJson("/api/study-admin/migrate-languages", {})
+      toast.success(
+        `编程语言课程迁入完成：${res.migrated_modules ?? 0} 门语言、${res.migrated_items ?? 0} 课时已入库并刷新缓存`,
+      )
+      await loadModules()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "迁移编程语言课程失败")
+    } finally {
+      setMigratingLangs(false)
+    }
+  }
 
   // ---------------- 模块 CRUD ----------------
 
@@ -200,6 +293,8 @@ export default function StudyModulesAdminPage() {
       code: row.code,
       title: row.title,
       group_name: row.group_name,
+      module_kind: row.module_kind === "language" ? "language" : "roadmap",
+      runner: row.runner || "none",
       icon: row.icon || "🧭",
       accent_color: row.accent_color || "#3b82f6",
       description: row.description || "",
@@ -221,6 +316,8 @@ export default function StudyModulesAdminPage() {
         code: modDraft.code.trim(),
         title: modDraft.title.trim(),
         group_name: modDraft.group_name.trim() || "后端与运维",
+        module_kind: modDraft.module_kind,
+        runner: modDraft.runner,
         icon: modDraft.icon.trim() || "🧭",
         accent_color: modDraft.accent_color.trim() || "#3b82f6",
         description: modDraft.description.trim(),
@@ -258,6 +355,8 @@ export default function StudyModulesAdminPage() {
           code: row.code,
           title: row.title,
           group_name: row.group_name,
+          module_kind: row.module_kind || "roadmap",
+          runner: row.runner || "none",
           icon: row.icon,
           accent_color: row.accent_color,
           description: row.description,
@@ -367,6 +466,97 @@ export default function StudyModulesAdminPage() {
     }
   }
 
+  // ---------------- 在线内容编辑器 ----------------
+
+  const openContentEditor = async (row: StudyItemRow) => {
+    setEditorLoading(true)
+    setEditorDraft({
+      item: row,
+      source_type: row.source_type || "admin",
+      source_ref: row.source_ref || "",
+      content_md: "",
+      code_sample: "",
+      code_lang: row.code_lang || "",
+      quiz_json: "[]",
+    })
+    try {
+      const data = await apiJson(`/api/study-admin/items/${row.id}`)
+      const d = data?.item || {}
+      let prettyQuiz = "[]"
+      if (typeof d.quiz_json === "string" && d.quiz_json.trim()) {
+        try {
+          prettyQuiz = JSON.stringify(JSON.parse(d.quiz_json), null, 2)
+        } catch {
+          prettyQuiz = d.quiz_json
+        }
+      }
+      setEditorDraft({
+        item: row,
+        source_type: String(d.source_type || row.source_type || "admin"),
+        source_ref: String(d.source_ref || row.source_ref || ""),
+        content_md: String(d.content_md || ""),
+        code_sample: String(d.code_sample || ""),
+        code_lang: String(d.code_lang || row.code_lang || ""),
+        quiz_json: prettyQuiz,
+      })
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "加载章节正文失败")
+      setEditorDraft(null)
+    } finally {
+      setEditorLoading(false)
+    }
+  }
+
+  const saveContentEditor = async () => {
+    if (!editorDraft) return
+    let normalizedQuiz = "[]"
+    const rawQuiz = editorDraft.quiz_json.trim()
+    if (rawQuiz) {
+      try {
+        const parsed = JSON.parse(rawQuiz)
+        if (!Array.isArray(parsed)) {
+          toast.error("随堂测验必须是 JSON 数组")
+          return
+        }
+        normalizedQuiz = JSON.stringify(parsed)
+      } catch {
+        toast.error("随堂测验 JSON 语法错误，请检查格式")
+        return
+      }
+    }
+
+    setEditorSaving(true)
+    try {
+      const row = editorDraft.item
+      await apiJson(`/api/study-admin/items/${row.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stage_name: row.stage_name,
+          item_key: row.item_key,
+          title: row.title,
+          article_url: row.article_url,
+          est_minutes: row.est_minutes,
+          sort_order: row.sort_order,
+          enabled: row.enabled !== 0,
+          source_type: editorDraft.source_type,
+          source_ref: editorDraft.source_ref,
+          content_md: editorDraft.content_md,
+          code_sample: editorDraft.code_sample,
+          code_lang: editorDraft.code_lang.trim(),
+          quiz_json: normalizedQuiz,
+        }),
+      })
+      toast.success("已保存正文与测验，并刷新 C 端 Redis 缓存")
+      setEditorDraft(null)
+      await loadModules()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "保存正文失败")
+    } finally {
+      setEditorSaving(false)
+    }
+  }
+
   // ---------------- 批量导入 ----------------
 
   const submitImport = async () => {
@@ -406,9 +596,23 @@ export default function StudyModulesAdminPage() {
             {row.icon || "🧭"}
           </span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
               <span>{row.title}</span>
               <Tag className="m-0 font-mono text-xs">{row.code}</Tag>
+              {row.module_kind === "language" ? (
+                <Tag color="purple" className="m-0">
+                  编程语言
+                </Tag>
+              ) : (
+                <Tag color="geekblue" className="m-0">
+                  系统路线
+                </Tag>
+              )}
+              {row.runner === "worker" && (
+                <Tag color="cyan" className="m-0">
+                  可运行
+                </Tag>
+              )}
             </div>
             {row.description && (
               <div className="mt-0.5 line-clamp-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -422,28 +626,40 @@ export default function StudyModulesAdminPage() {
     {
       title: "分组",
       dataIndex: "group_name",
-      width: 120,
+      width: 115,
       render: (v: string) => <Tag color="blue">{v}</Tag>,
     },
     {
-      title: "章节 / 时长",
+      title: "章节 / 正文同步",
       key: "stats",
-      width: 150,
-      render: (_, row) => (
-        <span className="text-xs text-zinc-600 dark:text-zinc-300">
-          {row.item_count} 节 · 约 {row.total_minutes} 分钟
-        </span>
-      ),
+      width: 185,
+      render: (_, row) => {
+        const synced = row.content_count ?? 0
+        const total = row.item_count ?? 0
+        const allSynced = total > 0 && synced >= total
+        return (
+          <div className="text-xs text-zinc-600 dark:text-zinc-300">
+            <div>
+              {total} 节 · 约 {row.total_minutes} 分钟
+            </div>
+            <div className="mt-0.5">
+              <Tag color={allSynced ? "green" : synced > 0 ? "orange" : "default"} className="m-0 text-[11px]">
+                正文 {synced}/{total}
+              </Tag>
+            </div>
+          </div>
+        )
+      },
     },
     {
       title: "排序",
       dataIndex: "sort_order",
-      width: 80,
+      width: 75,
     },
     {
       title: "C 端上架",
       dataIndex: "enabled",
-      width: 100,
+      width: 90,
       render: (v: number, row) => (
         <Switch
           size="small"
@@ -456,7 +672,7 @@ export default function StudyModulesAdminPage() {
     {
       title: "操作",
       key: "actions",
-      width: 240,
+      width: 245,
       render: (_, row) => (
         <Space size="small">
           <Button
@@ -494,17 +710,34 @@ export default function StudyModulesAdminPage() {
     {
       title: "阶段",
       dataIndex: "stage_name",
-      width: 180,
+      width: 170,
       render: (v: string) => <Tag>{v}</Tag>,
     },
     {
-      title: "章节标题",
+      title: "章节标题与内容状态",
       key: "title",
       render: (_, row) => (
         <div>
           <div className="font-medium text-zinc-900 dark:text-zinc-100">{row.title}</div>
-          <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
             <span className="font-mono">{row.item_key}</span>
+            {row.has_content ? (
+              <Tag color="green" className="m-0 text-[11px]">
+                正文已入库
+              </Tag>
+            ) : (
+              <Tag className="m-0 text-[11px]">无正文</Tag>
+            )}
+            {row.has_code ? (
+              <Tag color="cyan" className="m-0 text-[11px]">
+                示例 {row.code_lang || ""}
+              </Tag>
+            ) : null}
+            {row.has_quiz ? (
+              <Tag color="purple" className="m-0 text-[11px]">
+                随堂测验
+              </Tag>
+            ) : null}
             {row.article_url && (
               <a
                 href={row.article_url}
@@ -512,7 +745,7 @@ export default function StudyModulesAdminPage() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-blue-600 hover:underline dark:text-blue-400"
               >
-                原文 <ExternalLink className="h-3 w-3" />
+                博客 <ExternalLink className="h-3 w-3" />
               </a>
             )}
           </div>
@@ -522,26 +755,30 @@ export default function StudyModulesAdminPage() {
     {
       title: "预计",
       dataIndex: "est_minutes",
-      width: 85,
+      width: 75,
       render: (v: number) => `${v}m`,
-    },
-    {
-      title: "排序",
-      dataIndex: "sort_order",
-      width: 70,
     },
     {
       title: "状态",
       dataIndex: "enabled",
-      width: 75,
+      width: 70,
       render: (v: number) => (v !== 0 ? <Tag color="green">启用</Tag> : <Tag>隐藏</Tag>),
     },
     {
       title: "操作",
       key: "ops",
-      width: 120,
+      width: 185,
       render: (_, row) => (
         <Space size="small">
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            icon={<FileText className="h-3.5 w-3.5" />}
+            onClick={() => void openContentEditor(row)}
+          >
+            正文
+          </Button>
           <Button
             size="small"
             icon={<Pencil className="h-3.5 w-3.5" />}
@@ -574,32 +811,68 @@ export default function StudyModulesAdminPage() {
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+            <div className="flex flex-wrap items-center gap-2 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
               <BookOpen className="h-5 w-5 text-blue-500" />
-              <span>学习路线配置</span>
-              <Tag color="blue">{modules.length} 个模块</Tag>
-              <Tag>{totalItems} 个章节</Tag>
+              <span>统一学习内容管理</span>
+              <Tag color="geekblue">系统路线 {stats.roadmapCount}</Tag>
+              <Tag color="purple">编程语言 {stats.langCount}</Tag>
+              <Tag>
+                正文已入库 {stats.totalContent}/{stats.totalItems} 节
+              </Tag>
               {redisOk !== null && (
                 <Tag color={redisOk ? "green" : "orange"}>
-                  Redis 缓存：{redisOk ? "在线" : "降级直连 MySQL"}
+                  Redis：{redisOk ? "在线加速" : "降级 MySQL"}
                 </Tag>
               )}
             </div>
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              配置 C 端「学习路线」（/learn）展示的系统路线与章节。保存后自动清除 Redis 目录缓存并即时生效。
+              博客 Git 负责写长文、后台一键同步入库并支持在线微调 Markdown / 代码示例 / 随堂测验，C 端分栏阅读器按节从 Redis 极速消费。
             </p>
           </div>
           <Space wrap>
+            <Button
+              icon={<FolderSync className="h-4 w-4" />}
+              loading={syncingBlog}
+              onClick={() => void handleSyncBlog()}
+            >
+              从博客同步正文
+            </Button>
+            <Popconfirm
+              title="将旧版 10 门编程语言 JSON 课程迁入统一表？"
+              description="幂等更新，不影响已有用户的随堂测验进度，完成后 C 端自动切换至统一阅读器。"
+              okText="开始迁入"
+              cancelText="取消"
+              onConfirm={() => void handleMigrateLanguages()}
+            >
+              <Button icon={<Database className="h-4 w-4" />} loading={migratingLangs}>
+                迁入旧编程语言课
+              </Button>
+            </Popconfirm>
+            <Button icon={<Upload className="h-4 w-4" />} onClick={() => setImportOpen(true)}>
+              JSON 导入
+            </Button>
             <Button icon={<RefreshCw className="h-4 w-4" />} onClick={() => void loadModules()}>
               刷新
             </Button>
-            <Button icon={<Upload className="h-4 w-4" />} onClick={() => setImportOpen(true)}>
-              JSON 批量导入
-            </Button>
             <Button type="primary" icon={<Plus className="h-4 w-4" />} onClick={openCreateModule}>
-              新建学习模块
+              新建模块
             </Button>
           </Space>
+        </div>
+
+        <div className="mt-3 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between flex-wrap gap-2">
+          <Segmented
+            value={kindFilter}
+            onChange={(v) => setKindFilter(v as "all" | "roadmap" | "language")}
+            options={[
+              { label: `全部模块 (${modules.length})`, value: "all" },
+              { label: `🗺️ 系统路线 (${stats.roadmapCount})`, value: "roadmap" },
+              { label: `💻 编程语言 (${stats.langCount})`, value: "language" },
+            ]}
+          />
+          <span className="text-xs text-zinc-400">
+            提示：点模块右侧「章节」即可在线编辑单节 Markdown 正文、示例代码与随堂题
+          </span>
         </div>
       </Card>
 
@@ -608,7 +881,7 @@ export default function StudyModulesAdminPage() {
           rowKey="id"
           loading={loading}
           columns={moduleColumns}
-          dataSource={modules}
+          dataSource={filteredModules}
           pagination={false}
           locale={{ emptyText: <Empty description="暂无学习模块，点击右上角新建或导入" /> }}
         />
@@ -631,11 +904,24 @@ export default function StudyModulesAdminPage() {
                 模块标识 (code) *
               </div>
               <Input
-                placeholder="如 golang / java / react"
+                placeholder="如 golang / lang-go"
                 value={modDraft.code}
                 onChange={(e) => setModDraft((d) => ({ ...d, code: e.target.value }))}
               />
             </div>
+            <div>
+              <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                模块类型
+              </div>
+              <Select
+                className="w-full"
+                value={modDraft.module_kind}
+                options={KIND_OPTIONS}
+                onChange={(v) => setModDraft((d) => ({ ...d, module_kind: v }))}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
                 所属分组
@@ -645,6 +931,17 @@ export default function StudyModulesAdminPage() {
                 value={modDraft.group_name}
                 options={GROUP_OPTIONS.map((g) => ({ label: g, value: g }))}
                 onChange={(v) => setModDraft((d) => ({ ...d, group_name: v }))}
+              />
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                代码运行器
+              </div>
+              <Select
+                className="w-full"
+                value={modDraft.runner}
+                options={RUNNER_OPTIONS}
+                onChange={(v) => setModDraft((d) => ({ ...d, runner: v }))}
               />
             </div>
           </div>
@@ -715,7 +1012,7 @@ export default function StudyModulesAdminPage() {
       {/* 章节管理抽屉 */}
       <Drawer
         open={activeModule !== null}
-        width={860}
+        width={940}
         title={
           activeModule ? (
             <div className="flex items-center gap-2">
@@ -726,9 +1023,26 @@ export default function StudyModulesAdminPage() {
           ) : null
         }
         extra={
-          <Button type="primary" size="small" icon={<Plus className="h-3.5 w-3.5" />} onClick={openCreateItem}>
-            新增章节
-          </Button>
+          <Space>
+            {activeModule && activeModule.module_kind !== "language" && (
+              <Button
+                size="small"
+                icon={<FolderSync className="h-3.5 w-3.5" />}
+                loading={syncingBlog}
+                onClick={() => void handleSyncBlog(activeModule.id)}
+              >
+                同步本模块博客正文
+              </Button>
+            )}
+            <Button
+              type="primary"
+              size="small"
+              icon={<Plus className="h-3.5 w-3.5" />}
+              onClick={openCreateItem}
+            >
+              新增章节
+            </Button>
+          </Space>
         }
         onClose={() => setOpenModuleId(null)}
       >
@@ -744,10 +1058,156 @@ export default function StudyModulesAdminPage() {
         )}
       </Drawer>
 
-      {/* 新建 / 编辑章节弹窗 */}
+      {/* 在线正文 / 示例代码 / 随堂测验编辑器 */}
+      <Drawer
+        open={editorDraft !== null}
+        width={960}
+        title={
+          editorDraft ? (
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-blue-500" />
+              <span className="truncate">{editorDraft.item.title}</span>
+              <Tag className="font-mono">{editorDraft.item.item_key}</Tag>
+            </div>
+          ) : null
+        }
+        extra={
+          <Space>
+            <Button onClick={() => setEditorDraft(null)}>取消</Button>
+            <Button
+              type="primary"
+              loading={editorSaving}
+              disabled={editorLoading}
+              onClick={() => void saveContentEditor()}
+            >
+              保存并刷新缓存
+            </Button>
+          </Space>
+        }
+        onClose={() => setEditorDraft(null)}
+      >
+        {editorDraft && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-900">
+              <div>
+                <div className="mb-1 text-xs text-zinc-500">内容来源类型</div>
+                <Select
+                  className="w-full"
+                  size="small"
+                  value={editorDraft.source_type}
+                  options={[
+                    { label: "博客同步 (blog)", value: "blog" },
+                    { label: "后台维护 (admin)", value: "admin" },
+                    { label: "交互编程语言 (legacy)", value: "legacy" },
+                  ]}
+                  onChange={(v) => setEditorDraft((d) => (d ? { ...d, source_type: v } : d))}
+                />
+              </div>
+              <div>
+                <div className="mb-1 text-xs text-zinc-500">来源引用（博客 slug / 文件名）</div>
+                <Input
+                  size="small"
+                  placeholder="如 golang-roadmap-01-toolchain"
+                  value={editorDraft.source_ref}
+                  onChange={(e) =>
+                    setEditorDraft((d) => (d ? { ...d, source_ref: e.target.value } : d))
+                  }
+                />
+              </div>
+            </div>
+
+            <Tabs
+              defaultActiveKey="md"
+              items={[
+                {
+                  key: "md",
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5" />
+                      Markdown 正文 ({editorDraft.content_md.length} 字)
+                    </span>
+                  ),
+                  children: (
+                    <div className="space-y-2">
+                      <div className="text-xs text-zinc-500">
+                        支持标准 Markdown、表格、带文件名代码块（<code>```go title=&quot;main.go&quot;</code>）与 GitHub Alert（<code>&gt; [!TIP]</code> / <code>&gt; [!WARNING]</code>）。
+                      </div>
+                      <Input.TextArea
+                        rows={22}
+                        className="font-mono text-xs leading-6"
+                        disabled={editorLoading}
+                        placeholder="输入或粘贴章节 Markdown 正文…"
+                        value={editorDraft.content_md}
+                        onChange={(e) =>
+                          setEditorDraft((d) => (d ? { ...d, content_md: e.target.value } : d))
+                        }
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  key: "code",
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Code2 className="h-3.5 w-3.5" />
+                      动手示例代码
+                    </span>
+                  ),
+                  children: (
+                    <div className="space-y-3">
+                      <div className="w-56">
+                        <div className="mb-1 text-xs text-zinc-500">代码语言标识 (code_lang)</div>
+                        <Input
+                          placeholder="如 go / javascript / typescript / python / rust"
+                          value={editorDraft.code_lang}
+                          onChange={(e) =>
+                            setEditorDraft((d) => (d ? { ...d, code_lang: e.target.value } : d))
+                          }
+                        />
+                      </div>
+                      <Input.TextArea
+                        rows={18}
+                        className="font-mono text-xs leading-6"
+                        disabled={editorLoading}
+                        placeholder="输入本节独立动手示例代码（可选）…"
+                        value={editorDraft.code_sample}
+                        onChange={(e) =>
+                          setEditorDraft((d) => (d ? { ...d, code_sample: e.target.value } : d))
+                        }
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  key: "quiz",
+                  label: "随堂测验 JSON",
+                  children: (
+                    <div className="space-y-2">
+                      <div className="text-xs text-zinc-500">
+                        格式：<code>[{`{"q":"题干","options":["A","B","C","D"],"answer":0,"explain":"解析"}`}]</code>
+                      </div>
+                      <Input.TextArea
+                        rows={18}
+                        className="font-mono text-xs leading-6"
+                        disabled={editorLoading}
+                        value={editorDraft.quiz_json}
+                        onChange={(e) =>
+                          setEditorDraft((d) => (d ? { ...d, quiz_json: e.target.value } : d))
+                        }
+                      />
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
+      </Drawer>
+
+      {/* 新建 / 编辑章节元信息弹窗 */}
       <Modal
         open={itemModalOpen}
-        title={itemDraft.id == null ? "新增学习章节" : "编辑学习章节"}
+        title={itemDraft.id == null ? "新增学习章节" : "编辑章节信息"}
         okText="保存"
         cancelText="取消"
         confirmLoading={itemSaving}
@@ -789,7 +1249,7 @@ export default function StudyModulesAdminPage() {
           </div>
           <div>
             <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
-              关联博客原文 URL
+              关联博客原文 URL（用于一键同步与原文跳转）
             </div>
             <Input
               placeholder="/blog/posts/golang-roadmap-01-toolchain/"
