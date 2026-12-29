@@ -1,6 +1,7 @@
 # notelab-b —— B 端（管理后台，antd 版）
 
 > 本文件只写「本仓特有、不知道就会出错」的信息。完整功能清单（逐页说明）见本仓 `README.md`；全局信息见根 `../AGENTS.md`。
+> 🎨 **统一 UI 与高级布局规范**：新建或改版后台界面前，必读工作区统一 Skill `../notelab-c/.agents/skills/haolo-ui-layout/SKILL.md`（B 端遵守「原型 6：Dense Admin」+ `notelab_b_theme` 双主题 + 对外品牌 **Haolo Space**）。
 
 ## 定位
 原 `myapp` 管理端的 1:1 迁移 + UI 全量 antd 化。Next.js App Router + antd，**basePath `/admin`**（写死在 `next.config.ts`）。
