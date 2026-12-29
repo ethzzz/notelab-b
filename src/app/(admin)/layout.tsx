@@ -161,8 +161,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   const logo = (
     <div className="flex items-center gap-2 px-1">
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-500 text-base text-white">🧪</span>
-      <span className="font-bold tracking-wide text-zinc-800 dark:text-zinc-100">NoteLab</span>
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-500 text-sm font-extrabold text-white">H</span>
+      <span className="font-bold tracking-wide text-zinc-800 dark:text-zinc-100">Haolo Space</span>
     </div>
   )
 
@@ -217,7 +217,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       >
         <div className="flex h-14 items-center border-b border-zinc-100 dark:border-zinc-800 px-4">{logo}</div>
         <div className="h-[calc(100vh-56px-34px)] overflow-y-auto py-2">{menuEl}</div>
-        <div className="border-t border-zinc-100 dark:border-zinc-800 px-4 py-2 text-[10px] text-zinc-400 dark:text-zinc-500">🧪 NoteLab · AI 试验后台</div>
+        <div className="border-t border-zinc-100 dark:border-zinc-800 px-4 py-2 text-[10px] text-zinc-400 dark:text-zinc-500">🪐 Haolo Space · 管理后台</div>
       </Layout.Sider>
 
       {/* 移动端抽屉菜单（背景随 antd darkAlgorithm 自动深色） */}

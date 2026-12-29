@@ -73,7 +73,7 @@ export default function LlmUsagePage() {
       <div>
         <h1 className="m-0 text-xl font-semibold">🔋 模型用量</h1>
         <p className="mt-1 mb-0 text-sm text-zinc-500">
-          默认模型别名 <b>{data?.model ?? "-"}</b> · NoteLab 业务用量与每日限额
+          默认模型别名 <b>{data?.model ?? "-"}</b> · Haolo Space 业务用量与每日限额
         </p>
       </div>
 

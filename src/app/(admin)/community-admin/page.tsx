@@ -333,7 +333,7 @@ export default function CommunityAdminPage() {
   return (
     <AdminPage
       title="社区运营"
-      description="C 端 /community 的板块与主题内容。官方发帖以「NoteLab 官方」身份出现；种子讨论区按博客文章生成，无人回复时不在 C 端列表显示。"
+      description="C 端 /community 的板块与主题内容。官方发帖以「Haolo Space 官方」身份出现；种子讨论区按博客文章生成，无人回复时不在 C 端列表显示。"
       extra={
         <Space>
           <Button icon={<Flag size={14} />} onClick={() => setReportOpen(true)}>举报队列</Button>

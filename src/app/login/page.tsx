@@ -84,9 +84,9 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-[#f0f2f5] dark:bg-[#141414] p-4">
       <Card className="!w-full max-w-sm shadow-md" styles={{ body: { padding: 28 } }}>
         <div className="flex flex-col items-center gap-1.5 mb-4">
-          <span className="grid h-12 w-12 place-items-center rounded-xl bg-indigo-500 text-2xl text-white">🧪</span>
-          <div className="text-xl font-bold text-zinc-800 dark:text-zinc-100">NoteLab 管理后台</div>
-          <div className="text-xs text-zinc-400 dark:text-zinc-500">AI 试验后台 · B 端</div>
+          <span className="grid h-12 w-12 place-items-center rounded-xl bg-indigo-500 text-xl font-extrabold text-white">H</span>
+          <div className="text-xl font-bold text-zinc-800 dark:text-zinc-100">Haolo Space 管理后台</div>
+          <div className="text-xs text-zinc-400 dark:text-zinc-500">数字空间控制中枢 · B 端</div>
         </div>
         <Form form={form} layout="vertical" onFinish={submit} requiredMark={false}>
           <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>

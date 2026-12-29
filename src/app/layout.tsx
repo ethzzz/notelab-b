@@ -7,8 +7,8 @@ import TrackPageView from "@/components/TrackPageView"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  title: { default: "NoteLab 管理后台", template: "%s · NoteLab" },
-  description: "NoteLab B 端管理后台（Next.js + antd，后端 notelab-java）",
+  title: { default: "Haolo Space 管理后台", template: "%s · Haolo Space" },
+  description: "Haolo Space B 端管理后台（内容、权限、工坊与 AI 运维控制台）",
 }
 
 // 首帧防闪烁：解析到 <body> 第一个子节点时同步执行（早于任何绘制），

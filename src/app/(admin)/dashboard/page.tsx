@@ -160,7 +160,7 @@ export default function DashboardPage() {
           你好{user ? `，${user.username}` : ""} 👋
         </Typography.Title>
         <Typography.Text type="secondary">
-          欢迎来到 NoteLab —— AI 试验台与管理后台，左侧菜单进入各功能模块。
+          欢迎来到 Haolo Space —— 数字空间与 AI 管理后台，左侧菜单进入各功能模块。
         </Typography.Text>
       </Card>
 
